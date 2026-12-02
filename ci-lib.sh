@@ -21,6 +21,9 @@ setup_build_env() {
 	# `cmake` and `ninja` are not in the system path
 	module load cmake ninja
 
+	module use -a /soft/compilers/oneapi/2026.2.0/modulefiles
+	module load oneapi/public/2026.2.0
+
 	# The AICOE GPU UMD stack ships a new `igc` that fixes the XE2 D-store
 	# codegen bug behind the vLLM XPU kernels grouped-GEMM repro; the stock
 	# system IGC miscompiles it, so load the new IGC before building

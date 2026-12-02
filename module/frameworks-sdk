@@ -55,6 +55,9 @@ whatis("Description: Frameworks SDK wheels built by the CI pipeline")
 load("ninja")
 try_load("mpich")
 
+prepend_path("MODULEPATH", "/soft/compilers/oneapi/2026.2.0/modulefiles")
+load("oneapi/public/2026.2.0")
+
 -- New IGC from the AICOE GPU UMD stack: the stock system IGC miscompiles
 -- the XE2 D-store path used by the vLLM XPU kernels grouped-GEMM kernel,
 -- so the suites (and SDK users) need it built and run with this stack

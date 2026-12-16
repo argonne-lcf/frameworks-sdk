@@ -1,0 +1,28 @@
+From 7ba299845ce021b62653fc03240493038434002f Mon Sep 17 00:00:00 2001
+From: Ethan Wong <ewong@anl.gov>
+Date: Tue, 29 Sep 2026 15:12:43 -0500
+Subject: [PATCH 2/2] cmake: keep SYCL-TLA enabled with `IntelLLVM` host
+ compiler
+
+SYCL-TLA builds fine with `icpx`; only the GNU/Clang-only host-compiler
+gate turns it off. Accept `IntelLLVM` alongside them in the gate
+condition.
+---
+ CMakeLists.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7b31d7f..f4212d9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -69,7 +69,7 @@ option(USE_SYCLTLA "Build with SYCL-TLA support" ON)
+ if(WIN32 OR
+    (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13.0) OR
+    (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19.0) OR
+-   NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++   NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+   set(USE_SYCLTLA OFF CACHE BOOL "Build with SYCL-TLA support" FORCE)
+   message(WARNING "SYCL-TLA is not built as it only supports GCC >= 13.0 or Clang >= 19.0 as CXX Compiler on Linux Platform!")
+ elseif(CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
+--
+2.50.1 (Apple Git-155)

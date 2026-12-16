@@ -1,0 +1,57 @@
+From 2fc5941e9d6036c597bd9b95f548f671fdb6a38b Mon Sep 17 00:00:00 2001
+From: Ethan Wong <ewong@anl.gov>
+Date: Tue, 29 Sep 2026 15:12:42 -0500
+Subject: [PATCH 1/2] cmake: accept `IntelLLVM` as host compiler
+
+oneAPI `icpx` identifies as `IntelLLVM`, which the host-compiler guard
+rejects, and it accepts the GNU-style flag set. Accept it alongside GNU.
+
+PyTorch also appends `-Qunused-arguments` to `CMAKE_CXX_FLAGS` for
+clang-family hosts, which the `icx` driver rejects when it is forwarded
+via `-Xarch_host`. Route it directly to the SYCL driver for `IntelLLVM`,
+as is already done for `Clang`.
+
+The SYCL device compile flags must get `-std=c++20` as well: PyTorch's
+headers use C++20 constructs unconditionally, and `icpx` defaults to
+C++17, so the SYCL-TLA sources fail to compile without it.
+---
+ cmake/BuildFlags.cmake | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/cmake/BuildFlags.cmake b/cmake/BuildFlags.cmake
+index fb69465..dff0f38 100644
+--- a/cmake/BuildFlags.cmake
++++ b/cmake/BuildFlags.cmake
+@@ -31,7 +31,7 @@ function(CHECK_SYCL_FLAG FLAG VARIABLE_NAME)
+ endfunction()
+
+ macro(set_build_flags)
+- set(_TORCH_XPU_OPS_SUPPORTED_COMPILERS "GNU" "Clang" "MSVC")
++ set(_TORCH_XPU_OPS_SUPPORTED_COMPILERS "GNU" "Clang" "MSVC" "IntelLLVM")
+   if(NOT CMAKE_CXX_COMPILER_ID IN_LIST _TORCH_XPU_OPS_SUPPORTED_COMPILERS)
+     message(WARNING "Not compiling with XPU. Currently only support GCC/Clang compiler on Linux and MSVC compiler on Windows as CXX compiler.")
+     return()
+@@ -72,10 +72,10 @@ macro(set_build_flags)
+     set(SYCL_HOST_PER_CONFIG_FLAGS
+       $<$<CONFIG:Debug>:/Od;/Z7>
+       $<$<CONFIG:RelWithDebInfo>:/O2;/Z7>)
+-  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+     list(APPEND SYCL_HOST_FLAGS -fPIC)
+     list(APPEND SYCL_HOST_FLAGS -std=${CPP_STD})
+-    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
++    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|IntelLLVM")
+       # This is a driver option and cannot be forwarded with -Xarch_host.
+       list(APPEND SYCL_HOST_FLAGS_DIRECT_TO_SYCL -Qunused-arguments)
+     endif()
+@@ -156,7 +156,7 @@ macro(set_build_flags)
+     list(APPEND SYCL_COMPILE_FLAGS /Qftz-)
+     # Suppress warnings about dllexport.
+     list(APPEND SYCL_COMPILE_FLAGS -Wno-ignored-attributes)
+-  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+     list(APPEND SYCL_COMPILE_FLAGS -std=${CPP_STD})
+     list(APPEND SYCL_COMPILE_FLAGS -Wno-absolute-value)
+     # -fma which we used before is an alias used for -ffp-contract=fast for compatibility reasons
+--
+2.50.1 (Apple Git-155)

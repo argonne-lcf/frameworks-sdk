@@ -4,6 +4,13 @@ source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../ci-lib.sh"
 
 # 1) Pull source and gen build environment
 gen_build_dir_with_git 'https://github.com/vllm-project/vllm-xpu-kernels' -b "$FRAMEWORKS_VLLM_XPU_KERNELS_VERSION"
+if [ "$FRAMEWORKS_VLLM_XPU_KERNELS_VERSION" = main ]; then
+	# Exportable VMM from vllm-xpu-kernels#760 requires Level Zero API 1.15,
+	# but Aurora and Sunspot currently ship API 1.13 headers and loader 1.24.
+	# Revert it without changing HEAD or requiring a CI Git author identity.
+	git apply "$FRAMEWORKS_SDK_DIR/patches/vllm-xpu-kernels/0001-revert-exportable-VMM.patch"
+fi
+
 setup_build_env
 
 artifact_in "triton-*.whl"
@@ -17,7 +24,7 @@ sed -i -e "/^--extra-index-url=.*$/d" requirements.txt
 sed -i -e "/^torch==.*$/d" requirements.txt
 sed -i -e "/^triton-xpu$/d" requirements.txt
 
-setup_uv_venv -r requirements.txt *.whl
+setup_uv_venv -r requirements.txt -- *.whl
 
 # 2) Configure vLLM XPU kernels
 export VLLM_XPU_AOT_DEVICES="pvc"

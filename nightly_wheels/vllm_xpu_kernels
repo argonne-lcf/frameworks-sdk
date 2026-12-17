@@ -9,6 +9,11 @@ if [ "$FRAMEWORKS_VLLM_XPU_KERNELS_VERSION" = main ]; then
 	# but Aurora and Sunspot currently ship API 1.13 headers and loader 1.24.
 	# Revert it without changing HEAD or requiring a CI Git author identity.
 	git apply "$FRAMEWORKS_SDK_DIR/patches/vllm-xpu-kernels/0001-revert-exportable-VMM.patch"
+
+	# PR #739 replaced grf_size with maximum_registers. Aurora's OCloc
+	# 25.18.33578.77 rejects SPV_INTEL_maximum_registers during AOT linking.
+	# Revert it while preserving later upstream build fixes.
+	git apply "$FRAMEWORKS_SDK_DIR/patches/vllm-xpu-kernels/0002-revert-maximum-registers-migration.patch"
 fi
 
 setup_build_env

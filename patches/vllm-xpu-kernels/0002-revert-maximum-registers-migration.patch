@@ -1,0 +1,982 @@
+diff --git a/.github/workflows/wheel-per-commit.yaml b/.github/workflows/wheel-per-commit.yaml
+index f4dbf03f5771c0487f0a12182a88dc560bb08af1..de64e6e608e4e6ae2cf39f136d4948f51f1516fe 100644
+--- a/.github/workflows/wheel-per-commit.yaml
++++ b/.github/workflows/wheel-per-commit.yaml
+@@ -45,7 +45,7 @@ jobs:
+       release_tag: ${{ steps.metadata.outputs.release_tag }}
+       artifact_id: ${{ steps.upload-artifact.outputs.artifact-id }}
+     container:                      
+-      image: pytorch/manylinux2_28-builder:xpu-v2.16.0-rc1
++      image: pytorch/manylinux2_28-builder:xpu-v2.15.0-rc10
+       options: --user root
+       volumes:
+         - wheel-ccache:/root/.ccache
+@@ -102,7 +102,7 @@ jobs:
+         env:
+           VLLM_VERSION_OVERRIDE: ${{ steps.metadata.outputs.version }}
+         run: |
+-          source /opt/intel/oneapi/setvars.sh
++          source /opt/intel/oneapi/2026.1/oneapi-vars.sh
+           git submodule sync && git submodule update --init --recursive
+           uv pip install --index-strategy unsafe-best-match -r requirements.txt
+           .venv/bin/python setup.py bdist_wheel \
+diff --git a/AGENTS.md b/AGENTS.md
+index cf20a55e2d6087a6a8af309261926ffe96873c29..022f190eea1250520dab2bf87f968dd41c82794f 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -18,9 +18,9 @@ can dispatch on Intel GPU hardware.
+ - Python package metadata currently requires Python `>=3.9,<3.14`; CMake still
+   searches `3.9` through `3.12`, so verify interpreter support before changing
+   build behavior.
+-- PyTorch XPU support is currently `2.16.0+xpu` in `pyproject.toml`, with CMake
+-  expecting torch `2.16.0` for XPU. Install from
+-  `https://download.pytorch.org/whl/test/xpu`.
++- PyTorch XPU support is currently `2.15.0+xpu` in `pyproject.toml`, with CMake
++  expecting torch `2.15.0` for XPU. Install from
++  `https://download.pytorch.org/whl/xpu`.
+ - oneAPI 2026.0 is the expected toolchain. Source
+   `/opt/intel/oneapi/setvars.sh` before building native extensions.
+ 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 30f32b3ed0da2fd1ca77dd3dcd346d9e4b1508e8..f03c5574797c4a47bfd57c5d6a860331559de5e0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -69,7 +69,7 @@ set(SYCL_SUPPORTED_ARCHS "intel_gpu_pvc;intel_gpu_bmg_g21;intel_gpu_bmg_g31")
+ #
+ # TODO: we need to align torch version with used in vLLM.
+ #
+-set(TORCH_SUPPORTED_VERSION_XPU "2.16.0")
++set(TORCH_SUPPORTED_VERSION_XPU "2.15.0")
+ 
+ set(BUILD_SYCL_TLA_KERNELS
+     ON
+@@ -280,9 +280,8 @@ if(VLLM_GPU_LANG STREQUAL "SYCL")
+   elseif(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "2026.2")
+     message(
+       FATAL_ERROR
+-        "DPC++ >= 2026.2 is required (found ${CMAKE_CXX_COMPILER_VERSION}).")
++      "DPC++ >= 2026.2 is required (found ${CMAKE_CXX_COMPILER_VERSION}).")
+   endif()
+-
+   #
+   # For SYCL we want to use the same flags as CUDA, so we set them here. Note
+   # that SYCL does not support all CUDA flags, so some of them will be ignored.
+@@ -319,20 +318,6 @@ if(VLLM_GPU_LANG STREQUAL "SYCL")
+     set(AOT_DEVICES "${AOT_DEVICES},${XE3_AOT_DEVICES}")
+   endif()
+ 
+-  # SPIR-V extensions passed to llvm-spirv. resolve_sycl_aot_flags() forwards
+-  # them once per -fsycl-targets entry (-Xspirv-translator=<target>), since the
+-  # implicit form cannot be used with more than one target.
+-  set(SYCL_SPIRV_EXT_FLAGS
+-      "-spirv-ext=+SPV_INTEL_split_barrier,+SPV_INTEL_2d_block_io,+SPV_INTEL_subgroup_matrix_multiply_accumulate"
+-  )
+-
+-  # Resolve AOT compile and link flags for the combined AOT_DEVICES list:
+-  # supported Intel GPUs map to -fsycl-targets=intel_gpu_<arch>,..., anything
+-  # else (e.g. stepping-specific names) falls back to spir64_gen.
+-  resolve_sycl_aot_flags(
+-    "${AOT_DEVICES}" COMPILE_FLAGS_OUT AOT_SYCL_COMPILE_FLAGS LINK_FLAGS_OUT
+-    AOT_SYCL_LINK_FLAGS)
+-
+   # ============= COMPILE OPTIONS ==================
+   set(SYCL_FLAGS "")
+   set(SYCL_KERNEL_OPTIONS)
+@@ -342,11 +327,12 @@ if(VLLM_GPU_LANG STREQUAL "SYCL")
+   list(APPEND SYCL_FLAGS "-lze_loader")
+   list(APPEND SYCL_FLAGS "-Wno-unused-command-line-argument")
+ 
+-  # Target-agnostic base compile flags shared with arch-specific sub-libraries
+-  # (XE2/XE3/companion) so each target adds its own -fsycl-targets=... cleanly.
+-  set(SYCL_COMPILE_FLAGS_BASE ${SYCL_FLAGS} "-O3" "-DNDEBUG")
+-  set(SYCL_COMPILE_FLAGS ${SYCL_COMPILE_FLAGS_BASE} ${AOT_SYCL_COMPILE_FLAGS})
+-  # Final build option be like: icpx -fsycl -fsycl-targets=intel_gpu_cri
++  set(SYCL_COMPILE_FLAGS ${SYCL_FLAGS})
++  set(SYCL_COMPILE_FLAGS ${SYCL_COMPILE_FLAGS} "-O3" "-DNDEBUG")
++  if(AOT_DEVICES)
++    set(SYCL_COMPILE_FLAGS ${SYCL_COMPILE_FLAGS} -fsycl-targets=spir64_gen)
++  endif()
++  # Final build option be like: icpx -fsycl -fsycl-target=spir64_gen
+   # ${SYCL_KERNEL_OPTIONS} -fsycl-host-compiler=gcc
+   # -fsycl-host-compiler-options='${CMAKE_HOST_FLAGS}' kernel.cpp -o kernel.o
+   set(VLLM_GPU_COMPILE_FLAGS ${SYCL_COMPILE_FLAGS})
+@@ -357,17 +343,27 @@ if(VLLM_GPU_LANG STREQUAL "SYCL")
+   # For l0 ops like getMemoryInfo
+   list(APPEND SYCL_LINK_FLAGS "-lze_loader")
+   list(APPEND SYCL_LINK_FLAGS "-Wno-unused-command-line-argument")
+-  # Target-agnostic base device link flags; each target appends its own resolved
+-  # AOT flags from resolve_sycl_aot_flags().
+   set(SYCL_DEVICE_LINK_FLAGS ${SYCL_LINK_FLAGS})
+   set(SYCL_DEVICE_LINK_FLAGS
+       ${SYCL_DEVICE_LINK_FLAGS} -fsycl-max-parallel-link-jobs=16
+       -flink-huge-device-code)
++  set(SYCL_DEVICE_LINK_FLAGS
++      ${SYCL_DEVICE_LINK_FLAGS}
++      "-Xspirv-translator;-spirv-ext=+SPV_INTEL_split_barrier,+SPV_INTEL_2d_block_io,+SPV_INTEL_subgroup_matrix_multiply_accumulate"
++  )
++  if(AOT_DEVICES)
++    list(APPEND SYCL_DEVICE_LINK_FLAGS -fsycl-targets=spir64_gen
++         -Xsycl-target-backend=spir64_gen)
++  endif()
+ 
+-  # Final link option be like: icpx -fsycl -fsycl-targets=...
+-  # ${SYCL_DEVICE_LINK_FLAGS} -Xspirv-translator=<target> '-spirv-ext=...'
+-  # [-Xsycl-target-backend=spir64_gen '-device ...'] kernel.o -o device-code.o
+-  set(FINAL_LINK_OPTIONS ${SYCL_DEVICE_LINK_FLAGS} ${AOT_SYCL_LINK_FLAGS})
++  # Final link option be like: icpx -fsycl -fsycl-target=spir64_gen
++  # ${SYCL_DEVICE_LINK_FLAGS} -Xsycl-target-backend=spir64_gen
++  # '${SYCL_OFFLINE_COMPILER_FLAGS}' kernel.o -o device-code.o
++  set(FINAL_LINK_OPTIONS "")
++  list(APPEND FINAL_LINK_OPTIONS ${SYCL_DEVICE_LINK_FLAGS})
++  if(AOT_DEVICES)
++    list(APPEND FINAL_LINK_OPTIONS "-device ${AOT_DEVICES}")
++  endif()
+ 
+   set(VLLM_GPU_LINK_FLAGS ${FINAL_LINK_OPTIONS})
+ 
+@@ -480,8 +476,7 @@ if(BUILD_SYCL_TLA_KERNELS)
+       ${CUTLASS_INCLUDE_DIR} ${CUTLASS_TOOLS_UTIL_INCLUDE_DIR}
+       ${CUTLASS_APP_INCLUDE_DIR})
+ 
+-  # Per-library AOT targets are appended in add_xe{2,3}_kernel_library.
+-  set(SYCL_TLA_KERNELS_COMPILE_FLAGS ${SYCL_COMPILE_FLAGS_BASE})
++  set(SYCL_TLA_KERNELS_COMPILE_FLAGS ${VLLM_GPU_COMPILE_FLAGS})
+   list(APPEND SYCL_TLA_KERNELS_COMPILE_FLAGS ${VLLM_CUTLASS_FLAGS})
+   list(APPEND SYCL_TLA_KERNELS_COMPILE_FLAGS "-fno-sycl-instrument-device-code")
+ 
+@@ -518,6 +513,9 @@ if(BUILD_SYCL_TLA_KERNELS)
+     # branch on it (mirrors intel_gpu_cri DPC++ target above).
+     list(APPEND SYCL_TLA_KERNELS_COMPILE_FLAGS
+          "-D__SYCL_TARGET_INTEL_GPU_CRI__")
++    # Xe3p can use 512-GRF per thread on newer toolchains, but pin to 256-GRF
++    # for now so the XE3 kernels build consistently across oneAPI releases.
++    set(VLLM_XPU_XE3P_GRF_SIZE 256)
+     if(MOE_KERNELS_ENABLED)
+       add_subdirectory(csrc/xpu/grouped_gemm/xe_3)
+       list(APPEND GROUPED_GEMM_LIB_NAME "grouped_gemm_xe_3")
+@@ -532,6 +530,30 @@ if(BUILD_SYCL_TLA_KERNELS)
+ 
+ endif()
+ 
++# Probe outside the TLA block: the quant asm dispatch in _C (is_xe3p_arch) needs
++# this define even when the SYCL-TLA kernels are disabled.
++if(VLLM_XPU_ENABLE_XE3P)
++  # The intel_gpu_cri SYCL architecture enumerator only exists on CRI-enabled
++  # oneAPI toolchains. Detect it so is_xe3p_arch() (csrc/utils.h) can reference
++  # it when available and fall back to intel_gpu_nvl_p otherwise.
++  get_filename_component(_icpx_bindir "${CMAKE_CXX_COMPILER}" DIRECTORY)
++  set(_sycl_arch_def
++      "${_icpx_bindir}/../include/sycl/ext/oneapi/experimental/device_architecture.def"
++  )
++  if(EXISTS "${_sycl_arch_def}")
++    file(STRINGS "${_sycl_arch_def}" _cri_arch_lines REGEX "intel_gpu_cri[^_]")
++    if(_cri_arch_lines)
++      message(STATUS "Toolchain supports intel_gpu_cri architecture")
++      list(APPEND VLLM_GPU_COMPILE_FLAGS -DVLLM_XPU_HAS_INTEL_GPU_CRI)
++    else()
++      message(
++        STATUS
++          "Toolchain lacks intel_gpu_cri; is_xe3p_arch() will use intel_gpu_nvl_p only"
++      )
++    endif()
++  endif()
++endif()
++
+ # Feature compile defines — these guard op registrations and interface code so
+ # that disabled features don't pull in unbuilt TLA library symbols.
+ if(MOE_KERNELS_ENABLED)
+@@ -630,26 +652,20 @@ function(add_xe3_companion_library target guard source)
+ 
+   add_library(${target} SHARED "${source}")
+   set_property(TARGET ${target} PROPERTY CXX_STANDARD 20)
+-  # Unlike VLLM_GPU_COMPILE_FLAGS / VLLM_GPU_LINK_FLAGS, which may also carry
+-  # Xe2 devices such as bmg/pvc in a combined build, these libraries must only
+-  # compile and AOT-link for Xe3 devices (cri/nvl).
+-  set(_xe3_devices "")
+-  if(AOT_DEVICES)
+-    set(_xe3_devices "${XE3_AOT_DEVICES}")
+-  endif()
+-  resolve_sycl_aot_flags("${_xe3_devices}" COMPILE_FLAGS_OUT _xe3_compile_flags
+-                         LINK_FLAGS_OUT _xe3_link_flags)
+-  set(_compile_flags ${VLLM_GPU_COMPILE_FLAGS})
+-  list(FILTER _compile_flags EXCLUDE REGEX "^-fsycl-targets=")
+-  target_compile_options(${target} PRIVATE ${_compile_flags}
+-                                           ${_xe3_compile_flags} -fPIC)
++  target_compile_options(${target} PRIVATE ${VLLM_GPU_COMPILE_FLAGS} -fPIC)
+   # Keep the fast path on regardless of how VLLM_GPU_COMPILE_FLAGS is built.
+   target_compile_definitions(${target} PRIVATE ${ARGN})
+   target_include_directories(${target} PRIVATE csrc ${VLLM_XPU_INCLUDE_DIR})
+   target_link_libraries(${target} PRIVATE torch ${TORCH_LIBRARIES})
+ 
+-  target_link_options(${target} PRIVATE ${SYCL_DEVICE_LINK_FLAGS}
+-                      ${_xe3_link_flags})
++  # Unlike VLLM_GPU_LINK_FLAGS, which may also carry Xe2 devices such as bmg/pvc
++  # in a combined build, these libraries must only AOT compile for Xe3 devices
++  # (cri/nvl).
++  set(_link_flags ${SYCL_DEVICE_LINK_FLAGS})
++  if(AOT_DEVICES AND XE3_AOT_DEVICES)
++    list(APPEND _link_flags "-device ${XE3_AOT_DEVICES}")
++  endif()
++  target_link_options(${target} PRIVATE ${_link_flags})
+ 
+   # Ship alongside the extensions; global rpath is already $ORIGIN.
+   set_target_properties(${target} PROPERTIES LIBRARY_OUTPUT_DIRECTORY
+diff --git a/Dockerfile.xpu b/Dockerfile.xpu
+index ab1bb9daae7717151bd50fce26ff8fd323c6fdf9..7e9732c8d76a454560581e3585bf78099314c1e7 100644
+--- a/Dockerfile.xpu
++++ b/Dockerfile.xpu
+@@ -3,8 +3,8 @@ FROM ubuntu:24.04 AS vllm-base
+ WORKDIR /workspace/
+ 
+ ARG PYTHON_VERSION=3.12
+-ARG PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/test/xpu"
+-ARG INTEL_OMIX_VERSION=0.5.0
++ARG PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/xpu"
++ARG INTEL_OMIX_VERSION=0.4.1
+ ARG DEBIAN_FRONTEND=noninteractive
+ 
+ RUN apt-get update && \
+diff --git a/README.md b/README.md
+index 8e87d5a643793f056da01584e603105015a56875..bbac54a01f814f2c8ff39bb033b51d8d5eff4dc1 100644
+--- a/README.md
++++ b/README.md
+@@ -44,8 +44,8 @@ Kernels are written in SYCL/DPC++ and leverage [oneDNN](https://github.com/oneap
+ ## Requirements
+ 
+ - **Python**: 3.12
+-- **PyTorch**: 2.16.0+xpu (from `https://download.pytorch.org/whl/test/xpu`)
+-- **Intel OMIX**: 0.5, including the oneAPI 2026.2 DPC++ compiler
++- **PyTorch**: 2.15.0+xpu (from `https://download.pytorch.org/whl/xpu`)
++- **Intel OMIX**: 0.4, including the oneAPI 2026.1 DPC++ compiler
+   ([installation guide](https://dgpu-docs.intel.com/installation-guides/installing-omix.html))
+ - **CMake**: ≥ 3.26
+ - **Ninja** build system
+@@ -142,7 +142,7 @@ pip install -r requirements.txt
+ **Development install** (editable, source in current directory):
+ 
+ ```bash
+-pip install --extra-index-url=https://download.pytorch.org/whl/test/xpu -e . -v
++pip install --extra-index-url=https://download.pytorch.org/whl/xpu -e . -v
+ # Faster: skip build isolation if dependencies are already present
+ pip install --no-build-isolation -e . -v
+ ```
+@@ -150,7 +150,7 @@ pip install --no-build-isolation -e . -v
+ **Standard install** (to site-packages):
+ 
+ ```bash
+-pip install --extra-index-url=https://download.pytorch.org/whl/test/xpu .
++pip install --extra-index-url=https://download.pytorch.org/whl/xpu .
+ # or
+ pip install --no-build-isolation .
+ ```
+@@ -158,7 +158,7 @@ pip install --no-build-isolation .
+ **Build a wheel** (output goes to `dist/`):
+ 
+ ```bash
+-pip wheel --extra-index-url=https://download.pytorch.org/whl/test/xpu --wheel-dir dist .
++pip wheel --extra-index-url=https://download.pytorch.org/whl/xpu --wheel-dir dist .
+ # or
+ pip wheel --no-build-isolation --wheel-dir dist .
+ ```
+diff --git a/build_script/build_wheel_docker.sh b/build_script/build_wheel_docker.sh
+index cf049854a37363ec4376fc701dcd69ad3df64744..54113fc7f3abf54ecfca7c091acb50efd4aa206e 100755
+--- a/build_script/build_wheel_docker.sh
++++ b/build_script/build_wheel_docker.sh
+@@ -139,7 +139,7 @@ uv pip install \
+     "packaging>=24.2" \
+     "setuptools>=77.0.3,<80.0.0" \
+     "setuptools-scm>=8" \
+-    "torch==2.16.0+xpu" \
++    "torch==2.15.0+xpu" \
+     wheel \
+     regex \
+     jinja2 \
+diff --git a/cmake/utils.cmake b/cmake/utils.cmake
+index 99a5fb44a7a0a311165091b8eacde3ee4e911286..128242647d9de9ce4b616a1415b35f72bbac3857 100644
+--- a/cmake/utils.cmake
++++ b/cmake/utils.cmake
+@@ -540,117 +540,6 @@ function(define_gpu_extension_target GPU_MOD_NAME)
+ endfunction()
+ 
+ #
+-# Resolve SYCL AOT compile and link flags for a comma-separated device list.
+-#
+-# Supported Intel GPU devices (PVC, BMG, CRI, NVL-P, PTL) are mapped directly to
+-# -fsycl-targets=intel_gpu_<arch>,... (deduplicated), avoiding the deprecated
+-# spir64_gen backend and enabling per-arch target macros. Other devices or
+-# stepping-specific overrides (for example "bmg-g21-a0", or a hex ID) fall back
+-# to spir64_gen with -Xsycl-target-backend=spir64_gen "-device <remaining>". An
+-# empty device list yields no target flags (JIT, generic spir64). The SPIR-V
+-# extensions in SYCL_SPIRV_EXT_FLAGS (if set) are forwarded to llvm-spirv for
+-# every target.
+-#
+-# Usage: resolve_sycl_aot_flags("<devices_csv>" COMPILE_FLAGS_OUT <out_var>
+-# LINK_FLAGS_OUT <out_var>)
+-#
+-function(resolve_sycl_aot_flags DEVICES_CSV)
+-  cmake_parse_arguments(PARSE_ARGV 1 ARG "" "COMPILE_FLAGS_OUT;LINK_FLAGS_OUT"
+-                        "")
+-
+-  set(_compile_flags "")
+-  set(_link_flags "")
+-
+-  # Normalize: collapse empty entries and strip leading/trailing commas.
+-  set(_devices "${DEVICES_CSV}")
+-  string(REGEX REPLACE ",+" "," _devices "${_devices}")
+-  string(REGEX REPLACE "^,|,$" "" _devices "${_devices}")
+-
+-  set(_arch_targets "")
+-  set(_spirgen_devices "")
+-  string(REPLACE "," ";" _dev_list "${_devices}")
+-  foreach(_dev IN LISTS _dev_list)
+-    string(STRIP "${_dev}" _dev)
+-    if(NOT _dev)
+-      continue()
+-    endif()
+-    string(TOLOWER "${_dev}" _dev_lower)
+-    set(_mapped "")
+-    if(_dev_lower MATCHES "^intel_gpu_")
+-      set(_mapped "${_dev_lower}")
+-    elseif(_dev_lower STREQUAL "pvc")
+-      set(_mapped "intel_gpu_pvc")
+-    elseif(_dev_lower STREQUAL "cri" OR _dev_lower STREQUAL "cri-a0")
+-      set(_mapped "intel_gpu_cri")
+-    elseif(
+-      _dev_lower STREQUAL "nvl-p"
+-      OR _dev_lower STREQUAL "nvl_p"
+-      OR _dev_lower STREQUAL "nvl-p-a0")
+-      set(_mapped "intel_gpu_nvl_p")
+-    elseif(_dev_lower STREQUAL "bmg")
+-      set(_mapped "intel_gpu_bmg")
+-    elseif(_dev_lower STREQUAL "bmg-g21" OR _dev_lower STREQUAL "bmg_g21")
+-      set(_mapped "intel_gpu_bmg_g21")
+-    elseif(_dev_lower STREQUAL "bmg-g31" OR _dev_lower STREQUAL "bmg_g31")
+-      set(_mapped "intel_gpu_bmg_g31")
+-    elseif(_dev_lower STREQUAL "ptl-h" OR _dev_lower STREQUAL "ptl_h")
+-      set(_mapped "intel_gpu_ptl_h")
+-    elseif(_dev_lower STREQUAL "ptl-u" OR _dev_lower STREQUAL "ptl_u")
+-      set(_mapped "intel_gpu_ptl_u")
+-    endif()
+-
+-    if(_mapped)
+-      list(APPEND _arch_targets "${_mapped}")
+-    else()
+-      list(APPEND _spirgen_devices "${_dev}")
+-    endif()
+-  endforeach()
+-  if(_arch_targets)
+-    list(REMOVE_DUPLICATES _arch_targets)
+-  endif()
+-  if(_spirgen_devices)
+-    list(REMOVE_DUPLICATES _spirgen_devices)
+-  endif()
+-
+-  set(_targets "")
+-  if(_spirgen_devices)
+-    list(APPEND _targets "spir64_gen")
+-  endif()
+-  list(APPEND _targets ${_arch_targets})
+-
+-  if(_targets)
+-    string(REPLACE ";" "," _targets_csv "${_targets}")
+-    list(APPEND _compile_flags "-fsycl-targets=${_targets_csv}")
+-    list(APPEND _link_flags "-fsycl-targets=${_targets_csv}")
+-  endif()
+-  # llvm-spirv options: the implicit -Xspirv-translator form only works with a
+-  # single target, so pass them explicitly for each -fsycl-targets entry. SHELL:
+-  # keeps each pair together; target_link_options de-duplicates bare options.
+-  if(SYCL_SPIRV_EXT_FLAGS)
+-    if(_targets)
+-      foreach(_target IN LISTS _targets)
+-        list(APPEND _link_flags
+-             "SHELL:-Xspirv-translator=${_target} ${SYCL_SPIRV_EXT_FLAGS}")
+-      endforeach()
+-    else()
+-      list(APPEND _link_flags
+-           "SHELL:-Xspirv-translator ${SYCL_SPIRV_EXT_FLAGS}")
+-    endif()
+-  endif()
+-  if(_spirgen_devices)
+-    string(REPLACE ";" "," _spirgen_csv "${_spirgen_devices}")
+-    list(APPEND _link_flags "-Xsycl-target-backend=spir64_gen"
+-         "-device ${_spirgen_csv}")
+-  endif()
+-
+-  set(${ARG_COMPILE_FLAGS_OUT}
+-      "${_compile_flags}"
+-      PARENT_SCOPE)
+-  set(${ARG_LINK_FLAGS_OUT}
+-      "${_link_flags}"
+-      PARENT_SCOPE)
+-endfunction()
+-
+ #
+ # Create a static library for XE2 kernels with common configuration.
+ #
+@@ -691,15 +580,9 @@ function(add_xe2_kernel_library LIBRARY_NAME)
+   # Set C++ standard
+   set_property(TARGET ${LIBRARY_NAME} PROPERTY CXX_STANDARD 20)
+ 
+-  # Resolve XE2-only AOT flags so XE2 kernels never compile for XE3 targets.
+-  resolve_sycl_aot_flags(
+-    "${XE2_AOT_DEVICES}" COMPILE_FLAGS_OUT XE2_AOT_COMPILE_FLAGS LINK_FLAGS_OUT
+-    XE2_AOT_LINK_FLAGS)
+-
+   # Set compile options and definitions
+-  target_compile_options(
+-    ${LIBRARY_NAME} PRIVATE ${SYCL_TLA_KERNELS_COMPILE_FLAGS}
+-                            ${XE2_AOT_COMPILE_FLAGS} -fPIC)
++  target_compile_options(${LIBRARY_NAME}
++                         PRIVATE ${SYCL_TLA_KERNELS_COMPILE_FLAGS} -fPIC)
+   target_compile_definitions(${LIBRARY_NAME} PRIVATE -DVLLM_XPU_ENABLE_XE2)
+   target_include_directories(${LIBRARY_NAME} PRIVATE ${SYCL_TLA_INCLUDE_DIRS})
+ 
+@@ -716,9 +599,15 @@ function(add_xe2_kernel_library LIBRARY_NAME)
+   install(TARGETS ${LIBRARY_NAME} LIBRARY DESTINATION ${ARG_DESTINATION}
+                                           COMPONENT ${LIBRARY_NAME})
+ 
+-  # Set link options for XE2 devices. The register budget is selected per kernel
+-  # through the SYCL maximum_registers property, not IGC internal options.
+-  set(XE2_GPU_LINK_FLAGS ${SYCL_DEVICE_LINK_FLAGS} ${XE2_AOT_LINK_FLAGS})
++  # Set link options for XE2 devices
++  set(XE2_GPU_LINK_FLAGS ${SYCL_DEVICE_LINK_FLAGS})
++  if(XE2_AOT_DEVICES)
++    list(
++      APPEND
++      XE2_GPU_LINK_FLAGS
++      "-device ${XE2_AOT_DEVICES} -internal_options -cl-intel-256-GRF-per-thread"
++    )
++  endif()
+   target_link_options(${LIBRARY_NAME} PRIVATE ${XE2_GPU_LINK_FLAGS})
+ endfunction()
+ 
+@@ -767,24 +656,21 @@ function(add_xe3_kernel_library LIBRARY_NAME)
+   # Set C++ standard
+   set_property(TARGET ${LIBRARY_NAME} PROPERTY CXX_STANDARD 20)
+ 
+-  # Resolve XE3-only AOT flags so XE3 kernels never compile for XE2 targets.
+-  resolve_sycl_aot_flags(
+-    "${XE3_AOT_DEVICES}" COMPILE_FLAGS_OUT XE3_AOT_COMPILE_FLAGS LINK_FLAGS_OUT
+-    XE3_AOT_LINK_FLAGS)
+-
+   # Set compile options and definitions
+   target_compile_options(
+     ${LIBRARY_NAME}
+-    PRIVATE ${SYCL_TLA_KERNELS_COMPILE_FLAGS} ${XE3_AOT_COMPILE_FLAGS} -fPIC
+-            -Wno-c++20-extensions -Wno-intel-compat
+-            -Wno-pragma-once-outside-header)
++    PRIVATE ${SYCL_TLA_KERNELS_COMPILE_FLAGS} -fPIC -Wno-c++20-extensions
++            -Wno-intel-compat -Wno-pragma-once-outside-header)
+   target_compile_definitions(${LIBRARY_NAME} PRIVATE -DSYCL_INTEL_TARGET=35
+                                                      -DVLLM_XPU_ENABLE_XE3P)
+-  # GRF size: Xe3p GEMM kernels (MoE GEMM, attention) use 512-GRF per thread;
+-  # NVL uses 256. Applied per kernel through the SYCL maximum_registers
+-  # property.
++  # GRF size: Xe3p prefers 512-GRF per thread. NVL uses 256, and toolchains
++  # whose SYCL grf_size property does not accept 512 fall back to 256 (detected
++  # by the top-level build as VLLM_XPU_XE3P_GRF_SIZE) so the kernels still
++  # build.
+   if(BUILD_ON_NVL)
+     set(_xe3_grf_size 256)
++  elseif(DEFINED VLLM_XPU_XE3P_GRF_SIZE)
++    set(_xe3_grf_size ${VLLM_XPU_XE3P_GRF_SIZE})
+   else()
+     set(_xe3_grf_size 512)
+   endif()
+@@ -806,6 +692,21 @@ function(add_xe3_kernel_library LIBRARY_NAME)
+                                           COMPONENT ${LIBRARY_NAME})
+ 
+   # Set link options for XE3 devices
+-  set(XE3_GPU_LINK_FLAGS ${SYCL_DEVICE_LINK_FLAGS} ${XE3_AOT_LINK_FLAGS})
++  set(XE3_GPU_LINK_FLAGS ${SYCL_DEVICE_LINK_FLAGS})
++  if(_xe3_grf_size EQUAL 256)
++    list(
++      APPEND
++      XE3_GPU_LINK_FLAGS
++      -Xsycl-target-backend=spir64_gen
++      "-device ${XE3_AOT_DEVICES} -internal_options -cl-intel-256-GRF-per-thread"
++    )
++  else()
++    list(
++      APPEND
++      XE3_GPU_LINK_FLAGS
++      -Xsycl-target-backend=spir64_gen
++      "-device ${XE3_AOT_DEVICES} -internal_options -cl-intel-512-GRF-per-thread"
++    )
++  endif()
+   target_link_options(${LIBRARY_NAME} PRIVATE ${XE3_GPU_LINK_FLAGS})
+ endfunction()
+diff --git a/csrc/utils.h b/csrc/utils.h
+index 63553b5f8e02831c968f9f2cc127bbda0efda595..49bdeb1f68f7b42bac39a7ba07faa39078ccbe7e 100644
+--- a/csrc/utils.h
++++ b/csrc/utils.h
+@@ -89,10 +89,16 @@ static inline bool is_xe3_arch(at::DeviceIndex device_index = -1) {
+          arch == syclex::architecture::intel_gpu_wcl;
+ }
+ 
+-// Individual Xe3p parts.
++// Individual Xe3p parts. intel_gpu_cri only exists on CRI-enabled oneAPI
++// toolchains, so is_cri() reports false when the toolchain lacks it.
+ static inline bool is_cri(at::DeviceIndex device_index = -1) {
++#ifdef VLLM_XPU_HAS_INTEL_GPU_CRI
+   return get_device_architecture(device_index) ==
+          syclex::architecture::intel_gpu_cri;
++#else
++  (void)device_index;
++  return false;
++#endif
+ }
+ 
+ static inline bool is_nvl_p(at::DeviceIndex device_index = -1) {
+@@ -101,11 +107,17 @@ static inline bool is_nvl_p(at::DeviceIndex device_index = -1) {
+ }
+ 
+ // Xe3p (CRI / Nova Lake P) architecture check used to dispatch the XE3
+-// attention kernels.
++// attention kernels. The intel_gpu_cri architecture enumerator only exists on
++// CRI-enabled oneAPI toolchains, so it is referenced only when the build system
++// detects it (VLLM_XPU_HAS_INTEL_GPU_CRI). intel_gpu_nvl_p is available on the
++// baseline toolchain, so the check still compiles without CRI support.
+ static inline bool is_xe3p_arch(at::DeviceIndex device_index = -1) {
+   auto arch = get_device_architecture(device_index);
+-  return arch == syclex::architecture::intel_gpu_cri ||
+-         arch == syclex::architecture::intel_gpu_nvl_p;
++  return
++#ifdef VLLM_XPU_HAS_INTEL_GPU_CRI
++      arch == syclex::architecture::intel_gpu_cri ||
++#endif
++      arch == syclex::architecture::intel_gpu_nvl_p;
+ }
+ 
+ // is_xe3p_arch cached per device, for host dispatch on every op call: the
+diff --git a/csrc/xpu/attn/fmha_utils.hpp b/csrc/xpu/attn/fmha_utils.hpp
+index f172818ef690dbe2f1c46b65abca1738d4a17692..0684044ed827e1e83ce42c9b93eaa0a4695c2bf1 100644
+--- a/csrc/xpu/attn/fmha_utils.hpp
++++ b/csrc/xpu/attn/fmha_utils.hpp
+@@ -281,7 +281,7 @@ struct chunk_policy_head512_b16 {
+ // (q_packed x ShapeOut[1]) floats, and the epilogue's cross-SG reduction
+ // buffer is q_packed * ShapeOut[1] * SGPerWG * sizeof(float) of SLM. At
+ // head_dim 512/576 that accumulator needs the entire Xe2 register file (256
+-// GRF with maximum_registers<256>), so the kernel spills it to memory on
++// GRF at -cl-intel-256-GRF-per-thread), so the kernel spills it to memory on
+ // *every* KV tile: measured ~65 GB/s at head 512 and ~30 GB/s at head 576
+ // (MLA) versus ~440 GB/s at head 256 on the same card. With q_packed 16 the
+ // kernel does not even launch (UR_RESULT_ERROR_OUT_OF_RESOURCES at head 512,
+diff --git a/csrc/xpu/attn/xe_2/chunk_prefill.hpp b/csrc/xpu/attn/xe_2/chunk_prefill.hpp
+index 8e0fdf36b79e38a1828e0d6c74459ab68bb91fb0..7ab4094581209858a099da2743f7be41a34b9bec 100644
+--- a/csrc/xpu/attn/xe_2/chunk_prefill.hpp
++++ b/csrc/xpu/attn/xe_2/chunk_prefill.hpp
+@@ -13,7 +13,7 @@
+ #include "cutlass/util/reference/device/gemm_complex.h"
+ #include "cutlass/util/reference/device/tensor_compare.h"
+ 
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #ifndef VLLM_GRF_SIZE
+   #define VLLM_GRF_SIZE 256
+@@ -256,7 +256,7 @@ struct KernelLauncher {
+     };
+     compat::experimental::kernel_properties kernel_props{
+         syclex::sub_group_size<cute::intel::sg_size>,
+-        intelex::maximum_registers<VLLM_GRF_SIZE>};
++        intelex::grf_size<VLLM_GRF_SIZE>};
+     compat::experimental::launch_policy policy{
+         sycl_grid, sycl_block, launch_props, kernel_props};
+     compat::experimental::launch<cutlass::device_kernel<FMHAKernel>>(
+diff --git a/csrc/xpu/attn/xe_2/paged_decode.hpp b/csrc/xpu/attn/xe_2/paged_decode.hpp
+index 4e5feb3a19b60d04d3a7267cfdd2636bed861944..44e838d69d90ff4304ce9b1a5b02890686cfd800 100644
+--- a/csrc/xpu/attn/xe_2/paged_decode.hpp
++++ b/csrc/xpu/attn/xe_2/paged_decode.hpp
+@@ -13,7 +13,7 @@
+ #include "cutlass/util/reference/device/gemm_complex.h"
+ #include "cutlass/util/reference/device/tensor_compare.h"
+ 
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #ifndef VLLM_GRF_SIZE
+   #define VLLM_GRF_SIZE 256
+@@ -442,7 +442,7 @@ struct DecodeKernelLauncher {
+     };
+     compat::experimental::kernel_properties kernel_props{
+         syclex::sub_group_size<cute::intel::sg_size>,
+-        intelex::maximum_registers<VLLM_GRF_SIZE>};
++        intelex::grf_size<VLLM_GRF_SIZE>};
+     compat::experimental::launch_policy policy{
+         sycl_grid, sycl_block, launch_props, kernel_props};
+     compat::experimental::launch<cutlass::device_kernel<FMHAKernel>>(
+diff --git a/csrc/xpu/attn/xe_3/chunk_prefill.hpp b/csrc/xpu/attn/xe_3/chunk_prefill.hpp
+index b5ce357708fd08b1dea9f7935a49d072d63dfe6d..16c4b265314c7273b2997f17fefdad8600df8649 100644
+--- a/csrc/xpu/attn/xe_3/chunk_prefill.hpp
++++ b/csrc/xpu/attn/xe_3/chunk_prefill.hpp
+@@ -12,10 +12,10 @@
+ #include "cutlass/util/reference/device/gemm_complex.h"
+ #include "cutlass/util/reference/device/tensor_compare.h"
+ 
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #ifndef VLLM_GRF_SIZE
+-  #define VLLM_GRF_SIZE 512
++  #define VLLM_GRF_SIZE 256
+ #endif
+ 
+ #include "collective/chunk_prefill_scheduler.hpp"
+@@ -191,7 +191,7 @@ struct KernelLauncher {
+     };
+     compat::experimental::kernel_properties kernel_props{
+         syclex::sub_group_size<cute::intel::sg_size>,
+-        intelex::maximum_registers<VLLM_GRF_SIZE>};
++        intelex::grf_size<VLLM_GRF_SIZE>};
+     compat::experimental::launch_policy policy{
+         sycl_grid, sycl_block, launch_props, kernel_props};
+     compat::experimental::
+diff --git a/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp b/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp
+index 99b9c3525ddcd13ea6cf2f77fd8e88511eacf49c..9e5515f4af8f233484dd510a69c21578f6d78e6a 100644
+--- a/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp
++++ b/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp
+@@ -46,7 +46,7 @@
+ #include "csrc/xpu/attn/paged_decode_tuning.h"
+ 
+ #ifndef VLLM_GRF_SIZE
+-  #define VLLM_GRF_SIZE 512
++  #define VLLM_GRF_SIZE 256
+ #endif
+ 
+ #ifdef __SYCL_DEVICE_ONLY__
+diff --git a/csrc/xpu/attn/xe_3/paged_decode.hpp b/csrc/xpu/attn/xe_3/paged_decode.hpp
+index a88093c9bbaf132bf188e86a9d4660f454750c17..8a49e76e48116f029ad8a2cd0d7f78695a480d39 100644
+--- a/csrc/xpu/attn/xe_3/paged_decode.hpp
++++ b/csrc/xpu/attn/xe_3/paged_decode.hpp
+@@ -13,10 +13,10 @@
+ #include "cutlass/util/reference/device/gemm_complex.h"
+ #include "cutlass/util/reference/device/tensor_compare.h"
+ 
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #ifndef VLLM_GRF_SIZE
+-  #define VLLM_GRF_SIZE 512
++  #define VLLM_GRF_SIZE 256
+ #endif
+ 
+ #include "collective/chunk_prefill_scheduler.hpp"
+@@ -482,7 +482,7 @@ struct DecodeKernelLauncher {
+     };
+     compat::experimental::kernel_properties kernel_props{
+         syclex::sub_group_size<cute::intel::sg_size>,
+-        intelex::maximum_registers<VLLM_GRF_SIZE>};
++        intelex::grf_size<VLLM_GRF_SIZE>};
+     compat::experimental::launch_policy policy{
+         sycl_grid, sycl_block, launch_props, kernel_props};
+     compat::experimental::launch<cutlass::device_kernel<FMHAKernel>>(
+diff --git a/csrc/xpu/gdn_attn/xe_2/chunk_gated_delta_rule_kernels_xe2.hpp b/csrc/xpu/gdn_attn/xe_2/chunk_gated_delta_rule_kernels_xe2.hpp
+index e8dd6f1185af04b14e1d4892fc595919fafdd220..94ed05df1a118738d624fd469753d6f79d1f0cbd 100644
+--- a/csrc/xpu/gdn_attn/xe_2/chunk_gated_delta_rule_kernels_xe2.hpp
++++ b/csrc/xpu/gdn_attn/xe_2/chunk_gated_delta_rule_kernels_xe2.hpp
+@@ -1322,7 +1322,7 @@ void kernel_launcher(
+ 
+   syclex::properties kernel_props{
+       syclex::sub_group_size<cute::detail::subgroup_size>,
+-      intelex::maximum_registers<256>};
++      intelex::grf_size<256>};
+ 
+   // prepare data for A, W, U compute
+   sycl::range<3> local_prepare(1, 1, MaxThreadsPerSM);
+diff --git a/csrc/xpu/gdn_attn/xe_2/gemm.hpp b/csrc/xpu/gdn_attn/xe_2/gemm.hpp
+index dc9f989a4e5f1b907ce231f1a48960454a882dae..418d0b9fb909eca8c27fc5cd839d22796b15ed74 100644
+--- a/csrc/xpu/gdn_attn/xe_2/gemm.hpp
++++ b/csrc/xpu/gdn_attn/xe_2/gemm.hpp
+@@ -32,7 +32,7 @@
+ 
+ #include <sycl/sycl.hpp>
+ #include <cute/util/compat.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #include <cute/tensor.hpp>
+ 
+diff --git a/csrc/xpu/grouped_gemm/xe_2/gemm_xe2.hpp b/csrc/xpu/grouped_gemm/xe_2/gemm_xe2.hpp
+index 6dd0924b0f93b8ee1cdcbc54cdba034143b02150..c91cb7621d9d52c94eb7a38ae337a6d84fb4541b 100644
+--- a/csrc/xpu/grouped_gemm/xe_2/gemm_xe2.hpp
++++ b/csrc/xpu/grouped_gemm/xe_2/gemm_xe2.hpp
+@@ -32,7 +32,7 @@
+ 
+ #include <sycl/sycl.hpp>
+ #include <cute/util/compat.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #include <cute/tensor.hpp>
+ 
+diff --git a/csrc/xpu/grouped_gemm/xe_2/grouped_gemm_xe2_interface.hpp b/csrc/xpu/grouped_gemm/xe_2/grouped_gemm_xe2_interface.hpp
+index db19b79fd413788d346fd3167daced0e5ef88284..fa289be233b5219263abd5549dd0a019217e8eec 100644
+--- a/csrc/xpu/grouped_gemm/xe_2/grouped_gemm_xe2_interface.hpp
++++ b/csrc/xpu/grouped_gemm/xe_2/grouped_gemm_xe2_interface.hpp
+@@ -40,7 +40,7 @@
+ #include <random>
+ 
+ #include <cute/util/compat.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ #include <sycl/sycl.hpp>
+ 
+ #include <cute/tensor.hpp>
+@@ -129,7 +129,7 @@ void MoEGEMMLauncher(
+   namespace intelex = sycl::ext::intel::experimental;
+ 
+   syclex::properties kernel_props{
+-      syclex::sub_group_size<16>, intelex::maximum_registers<256>};
++      syclex::sub_group_size<16>, intelex::grf_size<256>};
+ 
+   using GmemTiledCopyA = typename policy::GmemTiledCopyA;
+   using GmemTiledCopyB = typename policy::GmemTiledCopyB;
+diff --git a/csrc/xpu/grouped_gemm/xe_2/moe_shared_fused_decode_xe2.cpp b/csrc/xpu/grouped_gemm/xe_2/moe_shared_fused_decode_xe2.cpp
+index 5ff3f1bba81647e4969da9629a4a91445b1fb017..c75d3afaec7f2565fc4fedfdd8705558baaa1661 100644
+--- a/csrc/xpu/grouped_gemm/xe_2/moe_shared_fused_decode_xe2.cpp
++++ b/csrc/xpu/grouped_gemm/xe_2/moe_shared_fused_decode_xe2.cpp
+@@ -41,7 +41,7 @@
+ #include <cute/tensor.hpp>
+ #include <cute/util/compat.hpp>
+ #include <sycl/sycl.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #include "cutlass/kernel_hardware_info.h"
+ #include "cutlass/platform/platform.h"
+@@ -313,8 +313,7 @@ void launch_sp_gemm_merged(
+         sycl::nd_range<3>(
+             sycl::range<3>(1, total_wgs, GEMM_WG),
+             sycl::range<3>(1, 1, GEMM_WG)),
+-        syclex::properties{
+-            syclex::sub_group_size<16>, intelex::maximum_registers<256>},
++        syclex::properties{syclex::sub_group_size<16>, intelex::grf_size<256>},
+         [=](sycl::nd_item<3> item) {
+           const int tid = item.get_group_linear_id();
+           // Grid layout: [routed upper-bound umt*n_tiles | shared n_tiles].
+diff --git a/csrc/xpu/grouped_gemm/xe_3/CMakeLists.txt b/csrc/xpu/grouped_gemm/xe_3/CMakeLists.txt
+index f37cdc0d2b898bb8efd4dad7568162e7e938f6d6..a3e36303e769475f29204fb91dc46a663fe9ced3 100644
+--- a/csrc/xpu/grouped_gemm/xe_3/CMakeLists.txt
++++ b/csrc/xpu/grouped_gemm/xe_3/CMakeLists.txt
+@@ -1,5 +1,19 @@
+ cmake_minimum_required(VERSION 3.18)
+ 
++# The CuTe grouped GEMM tiles are sized for 512 GRF per thread. Override the
++# Xe3p pin for this library whenever the toolchain's SYCL grf_size property
++# accepts 512 (add_xe3_kernel_library still forces 256 for NVL).
++get_filename_component(_icpx_bindir "${CMAKE_CXX_COMPILER}" DIRECTORY)
++set(_sycl_grf_props
++    "${_icpx_bindir}/../include/sycl/ext/intel/experimental/grf_size_properties.hpp"
++)
++if(EXISTS "${_sycl_grf_props}")
++  file(STRINGS "${_sycl_grf_props}" _grf_512_lines REGEX "Size == 512")
++  if(_grf_512_lines)
++    set(VLLM_XPU_XE3P_GRF_SIZE 512)
++  endif()
++endif()
++
+ add_xe3_kernel_library(grouped_gemm_xe_3 INCLUDE_CMAKE_SOURCE_DIR)
+ 
+ # Split device code per kernel so the SYCL post-link / device-image step does
+diff --git a/csrc/xpu/grouped_gemm/xe_3/kernel/xe_moe_gemm_greedy.hpp b/csrc/xpu/grouped_gemm/xe_3/kernel/xe_moe_gemm_greedy.hpp
+index 44b10bbe88bdf6d6f7d87ae87f9ddee3d0078d08..d38f11db91d392c5303a7327855eceb135ecf935 100644
+--- a/csrc/xpu/grouped_gemm/xe_3/kernel/xe_moe_gemm_greedy.hpp
++++ b/csrc/xpu/grouped_gemm/xe_3/kernel/xe_moe_gemm_greedy.hpp
+@@ -23,7 +23,7 @@
+ #include <utility>
+ #include <vector>
+ #include <c10/util/Exception.h>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ #include "../runner/greedy_dispatch.hpp"
+ #include "../mainloop/xe_moe_mainloop.hpp"
+ #include "../mainloop/xe_moe_scale_copy.hpp"
+@@ -559,7 +559,7 @@ void launch_decode_tile(
+   namespace oneapi = sycl::ext::oneapi::experimental;
+   namespace intel = sycl::ext::intel::experimental;
+   const oneapi::properties properties{
+-      oneapi::sub_group_size<16>, intel::maximum_registers<VLLM_GRF_SIZE>};
++      oneapi::sub_group_size<16>, intel::grf_size<VLLM_GRF_SIZE>};
+   stream.submit([&](sycl::handler& handler) {
+     sycl::local_accessor<char, 1> storage(
+         sycl::range<1>(shared_bytes), handler);
+diff --git a/csrc/xpu/mhc/xe_2/hc_head_fused.cpp b/csrc/xpu/mhc/xe_2/hc_head_fused.cpp
+index f2124e93788ed383a131a373f1e6bc7b0cc4b7d2..86729ee0d68c566cd471e9ca10b7e375a115727a 100644
+--- a/csrc/xpu/mhc/xe_2/hc_head_fused.cpp
++++ b/csrc/xpu/mhc/xe_2/hc_head_fused.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include <sycl/sycl.hpp>
+ #include <sycl/ext/oneapi/bfloat16.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #include "utils.h"
+ 
+@@ -211,8 +211,7 @@ void launch_hc_head_fused_opt(
+       sycl::ext::oneapi::experimental::work_group_scratch_size(smem_size),
+   };
+   compat::experimental::kernel_properties kernel_props{
+-      sycl::ext::oneapi::experimental::sub_group_size<16>,
+-      sycl::ext::intel::experimental::maximum_registers<256>};
++      sycl::ext::oneapi::experimental::sub_group_size<16>};
+   compat::experimental::launch_policy policy{
+       sycl_grid, sycl_block, launch_props, kernel_props};
+   compat::experimental::launch<
+diff --git a/csrc/xpu/mhc/xe_2/mhc_post.cpp b/csrc/xpu/mhc/xe_2/mhc_post.cpp
+index edbe0d0555318074b77a702d62314c05e50f9cd0..55ce9c2f9ce2ee6e97fc0613d65411a8e6046952 100644
+--- a/csrc/xpu/mhc/xe_2/mhc_post.cpp
++++ b/csrc/xpu/mhc/xe_2/mhc_post.cpp
+@@ -11,7 +11,7 @@
+ 
+ #include <sycl/sycl.hpp>
+ #include <sycl/ext/oneapi/bfloat16.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #include "utils.h"
+ 
+@@ -126,8 +126,7 @@ void launch_mhc_post_opt(
+       sycl::ext::oneapi::experimental::work_group_scratch_size(0),
+   };
+   compat::experimental::kernel_properties kernel_props{
+-      sycl::ext::oneapi::experimental::sub_group_size<16>,
+-      sycl::ext::intel::experimental::maximum_registers<256>};
++      sycl::ext::oneapi::experimental::sub_group_size<16>};
+   compat::experimental::launch_policy policy{
+       sycl_grid, sycl_block, launch_props, kernel_props};
+   compat::experimental::
+diff --git a/csrc/xpu/mhc/xe_2/mhc_pre.cpp b/csrc/xpu/mhc/xe_2/mhc_pre.cpp
+index 33b560d6489dc979eed5254acae4ba2340216346..d1ffc86d54e4b2c80d56b393dd4217a3308a7b96 100644
+--- a/csrc/xpu/mhc/xe_2/mhc_pre.cpp
++++ b/csrc/xpu/mhc/xe_2/mhc_pre.cpp
+@@ -35,7 +35,7 @@
+ 
+ #include <sycl/sycl.hpp>
+ #include <sycl/ext/oneapi/bfloat16.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ 
+ #include "utils.h"
+ 
+@@ -676,8 +676,7 @@ void launch_mhc_pre_stage1_vector(
+       sycl::ext::oneapi::experimental::work_group_scratch_size(smem_size),
+   };
+   compat::experimental::kernel_properties kernel_props{
+-      sycl::ext::oneapi::experimental::sub_group_size<16>,
+-      sycl::ext::intel::experimental::maximum_registers<256>};
++      sycl::ext::oneapi::experimental::sub_group_size<16>};
+   compat::experimental::launch_policy policy{
+       sycl_grid, sycl_block, launch_props, kernel_props};
+   compat::experimental::launch<
+@@ -883,7 +882,7 @@ void launch_mhc_pre_splitk_gemm(
+   };
+   compat::experimental::kernel_properties kernel_props{
+       sycl::ext::oneapi::experimental::sub_group_size<16>,
+-      sycl::ext::intel::experimental::maximum_registers<256>};
++      sycl::ext::intel::experimental::grf_size<256>};
+   compat::experimental::launch_policy policy{
+       sycl_grid, sycl_block, launch_props, kernel_props};
+   compat::experimental::launch<
+diff --git a/csrc/xpu/mqa_logits/xe_2/mqa_logits_xe2.cpp b/csrc/xpu/mqa_logits/xe_2/mqa_logits_xe2.cpp
+index bfbbfceb14e1f14cb2f25016ba3d4ab42f3a25ac..0873d577278df7358e43917e0a71c84d38898a7e 100644
+--- a/csrc/xpu/mqa_logits/xe_2/mqa_logits_xe2.cpp
++++ b/csrc/xpu/mqa_logits/xe_2/mqa_logits_xe2.cpp
+@@ -1,6 +1,6 @@
+ #include <limits>
+ #include <sycl/sycl.hpp>
+-#include <sycl/ext/intel/experimental/maximum_registers_properties.hpp>
++#include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ #include <c10/xpu/XPUStream.h>
+ 
+ #include <torch/all.h>
+@@ -564,9 +564,7 @@ torch::Tensor fp8_mqa_logits_xe2(
+           sycl_grid,
+           sycl_block,
+           local_mem_size{static_cast<std::size_t>(smem_size)},
+-          kernel_properties{
+-              sycl_exp::sub_group_size<16>,
+-              sycl::ext::intel::experimental::maximum_registers<256>}},
++          kernel_properties{sycl_exp::sub_group_size<16>}},
+       queue,
+       params);
+ #else
+@@ -574,8 +572,7 @@ torch::Tensor fp8_mqa_logits_xe2(
+       sycl::ext::oneapi::experimental::work_group_scratch_size(smem_size),
+   };
+   compat::experimental::kernel_properties kernel_props{
+-      sycl::ext::oneapi::experimental::sub_group_size<16>,
+-      sycl::ext::intel::experimental::maximum_registers<256>};
++      sycl::ext::oneapi::experimental::sub_group_size<16>};
+   compat::experimental::launch_policy policy{
+       sycl_grid, sycl_block, launch_props, kernel_props};
+   auto event =
+@@ -673,9 +670,7 @@ torch::Tensor fp8_paged_mqa_logits_xe2(
+           sycl_grid,
+           sycl_block,
+           local_mem_size{static_cast<std::size_t>(smem_size)},
+-          kernel_properties{
+-              sycl_exp::sub_group_size<16>,
+-              sycl::ext::intel::experimental::maximum_registers<256>}},
++          kernel_properties{sycl_exp::sub_group_size<16>}},
+       queue,
+       params);
+ #else
+@@ -683,8 +678,7 @@ torch::Tensor fp8_paged_mqa_logits_xe2(
+       sycl::ext::oneapi::experimental::work_group_scratch_size(smem_size),
+   };
+   compat::experimental::kernel_properties kernel_props{
+-      sycl::ext::oneapi::experimental::sub_group_size<16>,
+-      sycl::ext::intel::experimental::maximum_registers<256>};
++      sycl::ext::oneapi::experimental::sub_group_size<16>};
+   compat::experimental::launch_policy policy{
+       sycl_grid, sycl_block, launch_props, kernel_props};
+   auto event =
+diff --git a/pyproject.toml b/pyproject.toml
+index e6482deb29a8119c806c85ee923ad2003b72ccf8..21db1641aa5b605b14cd952717927e05bae03a2f 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -6,7 +6,7 @@ requires = [
+     "packaging>=24.2",
+     "setuptools>=77.0.3,<80.0.0",
+     "setuptools-scm>=8.0",
+-    "torch == 2.16.0+xpu",
++    "torch == 2.15.0+xpu",
+     "wheel",
+     "regex",
+     "jinja2",
+diff --git a/requirements.txt b/requirements.txt
+index f0c4c800b12ffe228131d91c3513d26d832ad965..5c59c7dd28879f7079e68fb7a51aa6473c29030a 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -14,8 +14,8 @@ ninja
+ psutil
+ 
+ # torch dependency
+---extra-index-url=https://download.pytorch.org/whl/test/xpu
+-torch==2.16.0+xpu
++--extra-index-url=https://download.pytorch.org/whl/xpu
++torch==2.15.0+xpu
+ triton-xpu
+ # may need oneapi packages
+ 
+diff --git a/setup.py b/setup.py
+index c1cadf02710acc2867f252abecad11dabb8172ff..7472d91107cdab2c68c31d7198d0a958062fbc71 100755
+--- a/setup.py
++++ b/setup.py
+@@ -478,7 +478,7 @@ if envs.VLLM_USE_PRECOMPILED:
+     print(f"version: get_vllm_version()={get_vllm_version()}")
+     wheel_location = os.getenv(
+         "VLLM_PRECOMPILED_WHEEL_LOCATION",
+-        f"./vllm_xpu_kernels-{get_vllm_version()}-cp38-abi3-linux_x86_64.whl"
++        f"./vllm_xpu_kernels-{get_vllm_version()}-cp312-cp312-linux_x86_64.whl"
+     )
+     if wheel_location is not None:
+         wheel_url = wheel_location
+@@ -586,5 +586,4 @@ setup(
+     ext_modules=ext_modules,
+     cmdclass=cmdclass,
+     package_data=package_data,
+-    options={"bdist_wheel": {"py_limited_api": "cp38"}},
+ )

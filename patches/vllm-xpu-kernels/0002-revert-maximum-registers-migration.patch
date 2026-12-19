@@ -1,12 +1,12 @@
 diff --git a/.github/workflows/wheel-per-commit.yaml b/.github/workflows/wheel-per-commit.yaml
-index f4dbf03f5771c0487f0a12182a88dc560bb08af1..de64e6e608e4e6ae2cf39f136d4948f51f1516fe 100644
+index 6b42a473e1092d8720a5554e01f2ef525afd2e41..de64e6e608e4e6ae2cf39f136d4948f51f1516fe 100644
 --- a/.github/workflows/wheel-per-commit.yaml
 +++ b/.github/workflows/wheel-per-commit.yaml
 @@ -45,7 +45,7 @@ jobs:
        release_tag: ${{ steps.metadata.outputs.release_tag }}
        artifact_id: ${{ steps.upload-artifact.outputs.artifact-id }}
      container:                      
--      image: pytorch/manylinux2_28-builder:xpu-v2.16.0-rc1
+-      image: pytorch/manylinux2_28-builder:xpu-v2.16.0-rc4
 +      image: pytorch/manylinux2_28-builder:xpu-v2.15.0-rc10
        options: --user root
        volumes:
@@ -21,7 +21,7 @@ index f4dbf03f5771c0487f0a12182a88dc560bb08af1..de64e6e608e4e6ae2cf39f136d4948f5
            uv pip install --index-strategy unsafe-best-match -r requirements.txt
            .venv/bin/python setup.py bdist_wheel \
 diff --git a/AGENTS.md b/AGENTS.md
-index cf20a55e2d6087a6a8af309261926ffe96873c29..022f190eea1250520dab2bf87f968dd41c82794f 100644
+index be18f310a04ae3328f7941678868bf2bb1c88643..022f190eea1250520dab2bf87f968dd41c82794f 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
 @@ -18,9 +18,9 @@ can dispatch on Intel GPU hardware.
@@ -30,10 +30,9 @@ index cf20a55e2d6087a6a8af309261926ffe96873c29..022f190eea1250520dab2bf87f968dd4
    build behavior.
 -- PyTorch XPU support is currently `2.16.0+xpu` in `pyproject.toml`, with CMake
 -  expecting torch `2.16.0` for XPU. Install from
--  `https://download.pytorch.org/whl/test/xpu`.
 +- PyTorch XPU support is currently `2.15.0+xpu` in `pyproject.toml`, with CMake
 +  expecting torch `2.15.0` for XPU. Install from
-+  `https://download.pytorch.org/whl/xpu`.
+   `https://download.pytorch.org/whl/xpu`.
  - oneAPI 2026.0 is the expected toolchain. Source
    `/opt/intel/oneapi/setvars.sh` before building native extensions.
  
@@ -222,62 +221,34 @@ index 30f32b3ed0da2fd1ca77dd3dcd346d9e4b1508e8..f03c5574797c4a47bfd57c5d6a860331
    # Ship alongside the extensions; global rpath is already $ORIGIN.
    set_target_properties(${target} PROPERTIES LIBRARY_OUTPUT_DIRECTORY
 diff --git a/Dockerfile.xpu b/Dockerfile.xpu
-index ab1bb9daae7717151bd50fce26ff8fd323c6fdf9..7e9732c8d76a454560581e3585bf78099314c1e7 100644
+index 5dab8e8c45ec7dc3967c93a82e63384a4b5530f3..7e9732c8d76a454560581e3585bf78099314c1e7 100644
 --- a/Dockerfile.xpu
 +++ b/Dockerfile.xpu
-@@ -3,8 +3,8 @@ FROM ubuntu:24.04 AS vllm-base
+@@ -3,7 +3,7 @@ FROM ubuntu:24.04 AS vllm-base
  WORKDIR /workspace/
  
  ARG PYTHON_VERSION=3.12
--ARG PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/test/xpu"
+ ARG PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/xpu"
 -ARG INTEL_OMIX_VERSION=0.5.0
-+ARG PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/xpu"
 +ARG INTEL_OMIX_VERSION=0.4.1
  ARG DEBIAN_FRONTEND=noninteractive
  
  RUN apt-get update && \
 diff --git a/README.md b/README.md
-index 8e87d5a643793f056da01584e603105015a56875..bbac54a01f814f2c8ff39bb033b51d8d5eff4dc1 100644
+index 39feab87075b18f1ef7c01c912bf11166c072f11..bbac54a01f814f2c8ff39bb033b51d8d5eff4dc1 100644
 --- a/README.md
 +++ b/README.md
 @@ -44,8 +44,8 @@ Kernels are written in SYCL/DPC++ and leverage [oneDNN](https://github.com/oneap
  ## Requirements
  
  - **Python**: 3.12
--- **PyTorch**: 2.16.0+xpu (from `https://download.pytorch.org/whl/test/xpu`)
+-- **PyTorch**: 2.16.0+xpu (from `https://download.pytorch.org/whl/xpu`)
 -- **Intel OMIX**: 0.5, including the oneAPI 2026.2 DPC++ compiler
 +- **PyTorch**: 2.15.0+xpu (from `https://download.pytorch.org/whl/xpu`)
 +- **Intel OMIX**: 0.4, including the oneAPI 2026.1 DPC++ compiler
    ([installation guide](https://dgpu-docs.intel.com/installation-guides/installing-omix.html))
  - **CMake**: ≥ 3.26
  - **Ninja** build system
-@@ -142,7 +142,7 @@ pip install -r requirements.txt
- **Development install** (editable, source in current directory):
- 
- ```bash
--pip install --extra-index-url=https://download.pytorch.org/whl/test/xpu -e . -v
-+pip install --extra-index-url=https://download.pytorch.org/whl/xpu -e . -v
- # Faster: skip build isolation if dependencies are already present
- pip install --no-build-isolation -e . -v
- ```
-@@ -150,7 +150,7 @@ pip install --no-build-isolation -e . -v
- **Standard install** (to site-packages):
- 
- ```bash
--pip install --extra-index-url=https://download.pytorch.org/whl/test/xpu .
-+pip install --extra-index-url=https://download.pytorch.org/whl/xpu .
- # or
- pip install --no-build-isolation .
- ```
-@@ -158,7 +158,7 @@ pip install --no-build-isolation .
- **Build a wheel** (output goes to `dist/`):
- 
- ```bash
--pip wheel --extra-index-url=https://download.pytorch.org/whl/test/xpu --wheel-dir dist .
-+pip wheel --extra-index-url=https://download.pytorch.org/whl/xpu --wheel-dir dist .
- # or
- pip wheel --no-build-isolation --wheel-dir dist .
- ```
 diff --git a/build_script/build_wheel_docker.sh b/build_script/build_wheel_docker.sh
 index cf049854a37363ec4376fc701dcd69ad3df64744..54113fc7f3abf54ecfca7c091acb50efd4aa206e 100755
 --- a/build_script/build_wheel_docker.sh
@@ -947,16 +918,15 @@ index e6482deb29a8119c806c85ee923ad2003b72ccf8..21db1641aa5b605b14cd952717927e05
      "regex",
      "jinja2",
 diff --git a/requirements.txt b/requirements.txt
-index f0c4c800b12ffe228131d91c3513d26d832ad965..5c59c7dd28879f7079e68fb7a51aa6473c29030a 100644
+index 0487db4035387f827a527a3211fa5ea2c3222b60..5c59c7dd28879f7079e68fb7a51aa6473c29030a 100644
 --- a/requirements.txt
 +++ b/requirements.txt
-@@ -14,8 +14,8 @@ ninja
+@@ -14,7 +14,7 @@ ninja
  psutil
  
  # torch dependency
----extra-index-url=https://download.pytorch.org/whl/test/xpu
+ --extra-index-url=https://download.pytorch.org/whl/xpu
 -torch==2.16.0+xpu
-+--extra-index-url=https://download.pytorch.org/whl/xpu
 +torch==2.15.0+xpu
  triton-xpu
  # may need oneapi packages

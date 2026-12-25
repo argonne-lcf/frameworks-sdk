@@ -263,7 +263,7 @@ index cf049854a37363ec4376fc701dcd69ad3df64744..54113fc7f3abf54ecfca7c091acb50ef
      regex \
      jinja2 \
 diff --git a/cmake/utils.cmake b/cmake/utils.cmake
-index 99a5fb44a7a0a311165091b8eacde3ee4e911286..128242647d9de9ce4b616a1415b35f72bbac3857 100644
+index 66f10b78d00ce61aaaa217cea2cc86d5082beeaa..bc7d952ba384dbf4054d50e3eabe8e9b2582cc73 100644
 --- a/cmake/utils.cmake
 +++ b/cmake/utils.cmake
 @@ -540,117 +540,6 @@ function(define_gpu_extension_target GPU_MOD_NAME)
@@ -384,7 +384,7 @@ index 99a5fb44a7a0a311165091b8eacde3ee4e911286..128242647d9de9ce4b616a1415b35f72
  #
  # Create a static library for XE2 kernels with common configuration.
  #
-@@ -691,15 +580,9 @@ function(add_xe2_kernel_library LIBRARY_NAME)
+@@ -691,16 +580,10 @@ function(add_xe2_kernel_library LIBRARY_NAME)
    # Set C++ standard
    set_property(TARGET ${LIBRARY_NAME} PROPERTY CXX_STANDARD 20)
  
@@ -399,7 +399,8 @@ index 99a5fb44a7a0a311165091b8eacde3ee4e911286..128242647d9de9ce4b616a1415b35f72
 -                            ${XE2_AOT_COMPILE_FLAGS} -fPIC)
 +  target_compile_options(${LIBRARY_NAME}
 +                         PRIVATE ${SYCL_TLA_KERNELS_COMPILE_FLAGS} -fPIC)
-   target_compile_definitions(${LIBRARY_NAME} PRIVATE -DVLLM_XPU_ENABLE_XE2)
+   target_compile_definitions(${LIBRARY_NAME} PRIVATE -DSYCL_INTEL_TARGET=20
+                                                      -DVLLM_XPU_ENABLE_XE2)
    target_include_directories(${LIBRARY_NAME} PRIVATE ${SYCL_TLA_INCLUDE_DIRS})
  
 @@ -716,9 +599,15 @@ function(add_xe2_kernel_library LIBRARY_NAME)
@@ -604,11 +605,12 @@ index b5ce357708fd08b1dea9f7935a49d072d63dfe6d..16c4b265314c7273b2997f17fefdad86
          sycl_grid, sycl_block, launch_props, kernel_props};
      compat::experimental::
 diff --git a/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp b/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp
-index 99b9c3525ddcd13ea6cf2f77fd8e88511eacf49c..9e5515f4af8f233484dd510a69c21578f6d78e6a 100644
+index 975b5f6d9d5721d4625db4908f7fef5129effdb1..05b3c70850e43f335919f43efa49f354cdf731b6 100644
 --- a/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp
 +++ b/csrc/xpu/attn/xe_3/collective/chunk_prefill_mainloop.hpp
-@@ -46,7 +46,7 @@
+@@ -46,8 +46,8 @@
  #include "csrc/xpu/attn/paged_decode_tuning.h"
+ #include "csrc/xpu/attn/xe_3/collective/chunk_prefill_gqa.hpp"
  
  #ifndef VLLM_GRF_SIZE
 -  #define VLLM_GRF_SIZE 512
@@ -617,7 +619,7 @@ index 99b9c3525ddcd13ea6cf2f77fd8e88511eacf49c..9e5515f4af8f233484dd510a69c21578
  
  #ifdef __SYCL_DEVICE_ONLY__
 diff --git a/csrc/xpu/attn/xe_3/paged_decode.hpp b/csrc/xpu/attn/xe_3/paged_decode.hpp
-index a88093c9bbaf132bf188e86a9d4660f454750c17..8a49e76e48116f029ad8a2cd0d7f78695a480d39 100644
+index b04d1dfaae6a4e62f0dbc7df0256f377feacf3aa..ed5674a1ed400f7e790830f42b8dab5e9a69f05f 100644
 --- a/csrc/xpu/attn/xe_3/paged_decode.hpp
 +++ b/csrc/xpu/attn/xe_3/paged_decode.hpp
 @@ -13,10 +13,10 @@
@@ -633,7 +635,7 @@ index a88093c9bbaf132bf188e86a9d4660f454750c17..8a49e76e48116f029ad8a2cd0d7f7869
  #endif
  
  #include "collective/chunk_prefill_scheduler.hpp"
-@@ -482,7 +482,7 @@ struct DecodeKernelLauncher {
+@@ -482,6 +482,6 @@ struct DecodeKernelLauncher {
      };
      compat::experimental::kernel_properties kernel_props{
          syclex::sub_group_size<cute::intel::sg_size>,
@@ -641,7 +643,6 @@ index a88093c9bbaf132bf188e86a9d4660f454750c17..8a49e76e48116f029ad8a2cd0d7f7869
 +        intelex::grf_size<VLLM_GRF_SIZE>};
      compat::experimental::launch_policy policy{
          sycl_grid, sycl_block, launch_props, kernel_props};
-     compat::experimental::launch<cutlass::device_kernel<FMHAKernel>>(
 diff --git a/csrc/xpu/gdn_attn/xe_2/chunk_gated_delta_rule_kernels_xe2.hpp b/csrc/xpu/gdn_attn/xe_2/chunk_gated_delta_rule_kernels_xe2.hpp
 index e8dd6f1185af04b14e1d4892fc595919fafdd220..94ed05df1a118738d624fd469753d6f79d1f0cbd 100644
 --- a/csrc/xpu/gdn_attn/xe_2/chunk_gated_delta_rule_kernels_xe2.hpp
